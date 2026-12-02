@@ -160,4 +160,35 @@ object Detector {
         fun purity(b: Blob, h: Hyp): Float {
             var cst = 0f
             for (r in 0 until h.rows) for (k in 0 until h.cols) { val p = frac(b, h, r, k); cst += minOf(p, 1 - p) }
-            return cst / (h.cols * h.rows
+            return cst / (h.cols * h.rows)
+        }
+        var bestS = ideal; var bt = Float.MAX_VALUE
+        for (sc in hy.flatten().map { it.sx }) {
+            var t = 0.5f * Math.abs(sc - ideal) / ideal
+            for (i in blobs.indices) { var m = 2f; for (h in hy[i]) if (Math.abs(h.sx - sc) / sc <= 0.1f) m = minOf(m, purity(blobs[i], h)); t += m }
+            if (t < bt) { bt = t; bestS = sc }
+        }
+        class Rd(val mid: Float, val cells: List<IntArray>, val b: Blob)
+        val reads = ArrayList<Rd>()
+        for (i in blobs.indices) {
+            val b = blobs[i]
+            val h = hy[i].filter { Math.abs(it.sx - bestS) / bestS <= 0.15f }.minByOrNull { Math.abs(it.sx - bestS) } ?: run {
+                val cc = Math.round(b.bw / ideal).coerceIn(1, 5); val rr = Math.round(b.bh / ideal).coerceIn(1, 5)
+                Hyp(b.bw / cc, b.bh / rr, cc, rr)            // không khớp kích thước chung: vẫn đọc, không bỏ sót
+            }
+            val cells = ArrayList<IntArray>()
+            for (r in 0 until h.rows) for (k in 0 until h.cols) if (frac(b, h, r, k) > 0.5f) cells.add(intArrayOf(r, k))
+            if (cells.isEmpty()) cells.add(intArrayOf(0, 0))
+            reads.add(Rd((b.x1 + b.x2) / 2f, Solver.snap(cells), b))
+        }
+        reads.sortBy { it.mid }
+        val keep = if (reads.size > 3) reads.sortedByDescending { it.cells.size }.take(3).sortedBy { it.mid } else reads
+        val cx = (c["bx"]!! + c["bs"]!! / 2) * f.W; val sp = 0.328f * c["bs"]!! * f.W
+        val centers = FloatArray(3) { cx + (it - 1) * sp }
+        val cand: List<List<Int>> = when (keep.size) { 0 -> listOf(emptyList()); 1 -> listOf(listOf(0), listOf(1), listOf(2)); 2 -> listOf(listOf(0, 1), listOf(0, 2), listOf(1, 2)); else -> listOf(listOf(0, 1, 2)) }
+        val best = cand.minByOrNull { sl -> sl.indices.sumOf { Math.abs(keep[it].mid - centers[sl[it]]).toDouble() } }!!
+        val out = MutableList<List<IntArray>>(3) { emptyList() }; val boxes = MutableList<FloatArray?>(3) { null }
+        for (j in keep.indices) { val sl = best[j]; out[sl] = keep[j].cells; val b = keep[j].b; boxes[sl] = floatArrayOf(b.x1.toFloat(), b.y1.toFloat(), (b.x2 + 3).toFloat(), (b.y2 + 3).toFloat()) }
+        return PieceRead(out, boxes, bestS)
+    }
+}
